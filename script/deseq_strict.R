@@ -26,7 +26,7 @@ colData <- data.frame(row.names = samples_to_use, condition = condition)
 
 dds <- DESeqDataSetFromMatrix(countData = counts_filtered,
                               colData   = colData,
-                              design    = model)
+                              design    = ~ condition)
 
 
 smallest_group_size <- min(length(control_samples), length(treatment_samples))
