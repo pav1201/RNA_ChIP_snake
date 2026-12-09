@@ -195,12 +195,6 @@ rule run_deseq:
         res_strict=expand_path("deseq_strict/{comparison}_DESeq2_strict_results.csv"),
         res_shrunk=expand_path("deseq_strict/{comparison}_DESeq2_strict_shrunk.csv"),
         norm_counts=expand_path("deseq_strict/{comparison}_normalized_counts.csv"),
-        pca_plot=expand_path("deseq_strict/{comparison}_pca_plot.pdf"),
-        volcano_plot=expand_path("deseq_strict/{comparison}_volcano_plot.pdf"),
-        go_up=expand_path("deseq_strict/{comparison}_GO_enrichment_up.csv"),
-        go_down=expand_path("deseq_strict/{comparison}_GO_enrichment_down.csv"),
-        plot_up=expand_path("deseq_strict/{comparison}_GO_dotplot_up.pdf"),
-        plot_down=expand_path("deseq_strict/{comparison}_GO_dotplot_down.pdf"),
         done=touch(expand_path("deseq_strict/{comparison}_processed.done"))
     params:
         control_samples=lambda wc: COMPARISONS[wc.comparison]["control"],
