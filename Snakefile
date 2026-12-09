@@ -188,28 +188,27 @@ rule add_all_counts:
         ' {input.genes} {input.counts} > {output}
         """
 
-rule run_deseq_strict:
+rule run_deseq:
     input:
-        counts=expand_path("counts/final_counts.tsv"), manifest=expand_path("comparisons.tsv")
+        counts=expand_path("counts/final_counts.tsv")
     output:
-        res_strict=expand_path("deseq_strict/{comparison}_DESeq2_strict_results.csv"),
-        res_shrunk=expand_path("deseq_strict/{comparison}_DESeq2_strict_shrunk.csv"),
-        norm_counts=expand_path("deseq_strict/{comparison}_normalized_counts.csv"),
-        pca_plot=expand_path("deseq_strict/{comparison}_pca_plot.pdf"),
-        volcano_plot=expand_path("deseq_strict/{comparison}_volcano_plot.pdf"),
-        go_up=expand_path("deseq/{comparison}_GO_enrichment_up_strict.csv"),
-        go_down=expand_path("deseq/{comparison}_GO_enrichment_down_strict.csv"),
-        plot_up=expand_path("deseq/{comparison}_GO_dotplot_up_strict.pdf"),
-        plot_down=expand_path("deseq/{comparison}_GO_dotplot_down_strict.pdf"),
-        done=touch(expand_path("deseq_strict/{comparison}_processed.done"))
+        res_annotated=expand_path("deseq/{comparison}_DESeq2_results_annotated.csv"),
+        norm_counts=expand_path("deseq/{comparison}_normalized_counts.csv"),
+        pca_plot=expand_path("deseq/{comparison}_pca_plot.pdf"),
+        go_up=expand_path("deseq/{comparison}_GO_enrichment_up.csv"),
+        go_down=expand_path("deseq/{comparison}_GO_enrichment_down.csv"),
+        plot_up=expand_path("deseq/{comparison}_GO_dotplot_up.pdf"),
+        plot_down=expand_path("deseq/{comparison}_GO_dotplot_down.pdf"),
+        done=touch(expand_path("deseq/{comparison}_processed.done"))
     params:
-        control_samples=lambda wc: compare(wc, "control"),
-        treatment_samples=lambda wc: compare(wc, "treatment"),
-        control_name=lambda wc: compare(wc, "control_name"),
-        treatment_name=lambda wc: compare(wc, "treatment_name"),
-        batch=lambda wc: compare(wc, "batch")
+        control_samples=lambda wc: COMPARISONS[wc.comparison]["control"],
+        treatment_samples=lambda wc: COMPARISONS[wc.comparison]["treatment"],
+        control_name=lambda wc: COMPARISONS[wc.comparison]["control_name"],
+        treatment_name=lambda wc: COMPARISONS[wc.comparison]["treatment_name"],
+        padj=PADJ,
+        log2fc=LFC
     conda: "rna"
-    script: "script/deseq_strict.R"
+    script: "script/deseq.R"
 
 # Optional tracks, generated from this workflow's BAMs, not external hardcoded BAMs.
 
