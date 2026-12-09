@@ -1,6 +1,4 @@
-import csv
 import re
-from collections import defaultdict
 from itertools import combinations
 from pathlib import Path
 from snakemake.exceptions import WorkflowError
@@ -74,7 +72,7 @@ STRICT_GO = ["GO_enrichment_up_strict.csv", "GO_enrichment_down_strict.csv",
 rule all:
     input:
         expand_path("counts/final_counts.tsv"),
-        expand(expand_path("qc/{sample}_fastqc.{ext}"), sample=SAMPLE_IDS, ext=["html", "zip"]),
+        # expand(expand_path("qc/{sample}_fastqc.{ext}"), sample=SAMPLE_IDS, ext=["html", "zip"]),
         expand(expand_path("deseq_strict/{comparison}_processed.done"), comparison=COMP_IDS)
 
 
@@ -99,7 +97,7 @@ rule fastqc:
         html=expand_path("qc/{sample}_fastqc.html"), zip=expand_path("qc/{sample}_fastqc.zip")
     params: outdir=expand_path("qc")
     threads: 4
-    conda: "biotools"
+    conda: "chip-seq"
     shell: "fastqc -t {threads} -o {params.outdir} {input}"
 
 rule star_align:
