@@ -31,20 +31,6 @@ condition <- factor(c(rep(control_name, length(control_samples)),
                     levels = c(control_name, treatment_name))
 colData <- data.frame(row.names = samples_to_use, condition = condition)
 
-# Optional batch adjustment; no batch column retains the original design.
-batch <- as.character(unlist(snakemake@params[["batch"]]))
-model <- ~ condition
-if (length(batch) > 0) {
-    stopifnot(length(batch) == length(samples_to_use))
-    colData$batch <- factor(batch)
-    if (nlevels(colData$batch) > 1) model <- ~ batch + condition
-}
-mm <- model.matrix(model, colData)
-if (qr(mm)$rank < ncol(mm) || nrow(mm) <= ncol(mm)) {
-    stop("Batch/condition design is confounded or lacks residual degrees of freedom")
-}
-
-
 dds <- DESeqDataSetFromMatrix(countData = counts_filtered,
                               colData   = colData,
                               design    = model)

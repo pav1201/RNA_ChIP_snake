@@ -32,6 +32,8 @@ df = pd.read_csv(SHEET, sep="\t", dtype=str).fillna("")
 df["reads"] = df["fastq"].str.split(";").apply(lambda xs: [x.strip() for x in xs])
 
 SAMPLES = df.set_index("sample")[["reads"]].to_dict("index")
+FIRST_SAMPLE = df["sample"].iloc[0]
+
 
 GROUPS = {
     (cohort, cell): sub.groupby("condition", sort=False)["sample"].apply(list).to_dict()
@@ -71,9 +73,9 @@ STRICT_GO = ["GO_enrichment_up_strict.csv", "GO_enrichment_down_strict.csv",
 
 rule all:
     input:
-        expand_path("counts/final_counts.tsv"), expand_path("comparisons.tsv"),
+        expand_path("counts/final_counts.tsv"),
         expand(expand_path("qc/{sample}_fastqc.{ext}"), sample=SAMPLE_IDS, ext=["html", "zip"]),
-        expand(expand_path("deseq_strict/{comparison}_{file_type}"), comparison=COMP_IDS, file_type=STRICT)
+        expand(expand_path("deseq_strict/{comparison}_processed.done"), comparison=COMP_IDS)
 
 
 rule prepare_reads:
@@ -117,11 +119,11 @@ rule star_align:
     shell:
         """
         STAR --runThreadN {threads} \
-             --genomeDir {params.genome:q} \
+             --genomeDir {params.genome} \
              --readFilesCommand zcat \
-             --readFilesIn {input.reads:q} \
+             --readFilesIn {input.reads} \
              --outSAMtype BAM SortedByCoordinate \
-             --outFileNamePrefix {params.prefix:q} \
+             --outFileNamePrefix {params.prefix} \
              --outFilterMismatchNoverLmax 0.05 \
              --limitBAMsortRAM {params.sort_ram} 
         """
@@ -129,31 +131,31 @@ rule star_align:
 rule htseq_count:
     input:
         bam=expand_path("bams/{sample}Aligned.sortedByCoord.out.bam"), gtf=GTF
-    output: expand_path("counts/{sample}.counts")
+    output: "results/counts/{sample}.counts"
     params: stranded=STRANDED
     conda: "rna"
     shell: "htseq-count -f bam -r pos -s {params.stranded} {input.bam} {input.gtf} > {output}"
 
 rule init_gene_column:
     input:
-        "counts/trimmed_filtered_{first_sample}_counts.txt"
+        f"results/counts/{FIRST_SAMPLE}.counts"
     output:
-        "counts/final_counts_genes.txt"
+        temp("results/counts/final_counts_genes.txt")
     shell:
-        r"""
+        """
         mkdir -p $(dirname {output})
         awk -F'\t' -v OFS='\t' '
-            BEGIN { print "GeneID" }
-            $1 !~ /^__/ { print $1 }
+            BEGIN {{ print "GeneID" }}
+            $1 !~ /^__/ {{ print $1 }}
         ' {input} > {output}
         """
 
 rule add_all_counts:
     input:
-        genes="counts/final_counts_genes.txt",
-        counts=expand("counts/trimmed_filtered_{sample}_counts.txt", sample=SAMPLES)
+        genes="results/counts/final_counts_genes.txt",
+        counts=expand("results/counts/{sample}.counts", sample=SAMPLES)
     output:
-        "counts/final_counts.txt"
+        "results/counts/final_counts.tsv"
     params:
         samples=" ".join(SAMPLES)
     shell:
@@ -192,14 +194,16 @@ rule run_deseq:
     input:
         counts=expand_path("counts/final_counts.tsv")
     output:
-        res_annotated=expand_path("deseq/{comparison}_DESeq2_results_annotated.csv"),
-        norm_counts=expand_path("deseq/{comparison}_normalized_counts.csv"),
-        pca_plot=expand_path("deseq/{comparison}_pca_plot.pdf"),
-        go_up=expand_path("deseq/{comparison}_GO_enrichment_up.csv"),
-        go_down=expand_path("deseq/{comparison}_GO_enrichment_down.csv"),
-        plot_up=expand_path("deseq/{comparison}_GO_dotplot_up.pdf"),
-        plot_down=expand_path("deseq/{comparison}_GO_dotplot_down.pdf"),
-        done=touch(expand_path("deseq/{comparison}_processed.done"))
+        res_strict=expand_path("deseq_strict/{comparison}_DESeq2_strict_results.csv"),
+        res_shrunk=expand_path("deseq_strict/{comparison}_DESeq2_strict_shrunk.csv"),
+        norm_counts=expand_path("deseq_strict/{comparison}_normalized_counts.csv"),
+        pca_plot=expand_path("deseq_strict/{comparison}_pca_plot.pdf"),
+        volcano_plot=expand_path("deseq_strict/{comparison}_volcano_plot.pdf"),
+        go_up=expand_path("deseq_strict/{comparison}_GO_enrichment_up.csv"),
+        go_down=expand_path("deseq_strict/{comparison}_GO_enrichment_down.csv"),
+        plot_up=expand_path("deseq_strict/{comparison}_GO_dotplot_up.pdf"),
+        plot_down=expand_path("deseq_strict/{comparison}_GO_dotplot_down.pdf"),
+        done=touch(expand_path("deseq_strict/{comparison}_processed.done"))
     params:
         control_samples=lambda wc: COMPARISONS[wc.comparison]["control"],
         treatment_samples=lambda wc: COMPARISONS[wc.comparison]["treatment"],
@@ -208,7 +212,7 @@ rule run_deseq:
         padj=PADJ,
         log2fc=LFC
     conda: "rna"
-    script: "script/deseq.R"
+    script: "script/deseq_strict.R"
 
 # Optional tracks, generated from this workflow's BAMs, not external hardcoded BAMs.
 

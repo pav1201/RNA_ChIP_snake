@@ -20,16 +20,3 @@ Caki	Caki-1	WT	2019	Caki_WT_3	WT_3	data/Caki_WT_3.fastq.gz	Caki_WT_3
 Caki	Caki-1	Trim_KO	2023	Caki_Trim_KO_1	TRIM28_KO_1	data/Caki_Trim_KO_1.fastq.gz	Caki_Trim_KO_1
 Caki	Caki-1	Trim_KO	2023	Caki_Trim_KO_2	TRIM28_KO_2	data/Caki_Trim_KO_2.fastq.gz	Caki_Trim_KO_2
 Caki	Caki-1	Trim_KO	2023	Caki_Trim_KO_3	TRIM28_KO_3	data/Caki_Trim_KO_3.fastq.gz	Caki_Trim_KO_3
-Caki	Caki-1	DKO	2023	Caki_DKO_cl1	DKO_cl1	{bulk}/DKO_cl1.fastq.gz	Caki_DKO_cl1
-Caki	Caki-1	DKO	2023	Caki_DKO_cl4	DKO_cl4	{bulk}/DKO_cl4.fastq.gz	Caki_DKO_cl4
-Caki	Caki-1	DKO	2023	Caki_DKO_cl6	DKO_cl6	{bulk}/DKO_cl6.fastq.gz	Caki_DKO_cl6
-Caki	Caki-1	E535	2021	Caki_E535_Cl4	E535_Cl4	{bulk}/E535_Cl4.fastq.gz	
-Caki	Caki-1	E535	2021	Caki_E535_Cl7	E535_Cl7	{bulk}/E535_Cl7.fastq.gz	
-Caki	Caki-1	E535	2021	Caki_E535_Cl33	E535_Cl33	{bulk}/E535_Cl33.fastq.gz	
-Caki	Caki-1	K42R	2023	Caki_K42R_1	K42R_1	{bulk}/K42R_1.fastq.gz	
-Caki	Caki-1	K42R	2023	Caki_K42R_2	K42R_2	{bulk}/K42R_2.fastq.gz	
-Caki	Caki-1	K42R	2023	Caki_K42R_3	K42R_3	{bulk}/K42R_3.fastq.gz	
-Caki	Caki-1	K42R	2023	Caki_K42R_4	K42R_4	{bulk}/K42R_4.fastq.gz	
-Caki	Caki-1	Kaiso_KO	2019	Caki_Kaiso_KO_2	KAISO_KO_2	{bulk}/Caki_KaisoKO_2.fastq.gz	
-Caki	Caki-1	Kaiso_KO	2019	Caki_Kaiso_KO_3	KAISO_KO_3	{bulk}/Caki_KaisoKO_3.fastq.gz	
-Caki	Caki-1	Kaiso_KO	2019	Caki_Kaiso_KO_4	KAISO_KO_4	{bulk}/Caki_KaisoKO_4.fastq.gz	
