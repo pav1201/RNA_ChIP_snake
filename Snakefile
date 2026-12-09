@@ -4,6 +4,7 @@ from collections import defaultdict
 from itertools import combinations
 from pathlib import Path
 from snakemake.exceptions import WorkflowError
+import pandas as pd
 
 # All input paths are supplied through configuration or the sample sheet.
 def required(key):
@@ -27,72 +28,42 @@ if not OUT or OUT == "." or THREADS < 1 or STAR_MEM < 1 or not 0 < PADJ < 1 or L
 if STRANDED not in {"yes", "no", "reverse"}:
     raise WorkflowError("strandedness must be yes, no or reverse")
 
-SAMPLES = {}
-GROUPS = defaultdict(lambda: defaultdict(list))
-used_reads = set()
-valid_name = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-with open(SHEET, newline="") as handle:
-    reader = csv.DictReader(handle, delimiter="\t")
-    if not {"sample", "cell_line", "condition", "fastq"} <= set(reader.fieldnames or []):
-        raise WorkflowError("Sample TSV requires sample, cell_line, condition, fastq columns")
-    for row in reader:
-        sample, cell, condition = (row[k].strip() for k in ("sample", "cell_line", "condition"))
-        if not all(valid_name.fullmatch(x) for x in (sample, cell, condition)):
-            raise WorkflowError(f"Invalid sample/cell/condition name: {row}")
-        if "_vs_" in cell or "_vs_" in condition:
-            raise WorkflowError("Cell and condition names cannot contain _vs_")
-        if sample in SAMPLES:
-            raise WorkflowError(f"Duplicate sample: {sample}")
-        reads = [p.strip() for p in row["fastq"].split(";")]
-        if not all(p.endswith((".fastq.gz", ".fq.gz")) for p in reads):
-            raise WorkflowError(f"Expected gzip FASTQ(s) for {sample}")
-        for path in reads:
-            canonical = Path(path).resolve()
-            if canonical in used_reads:
-                raise WorkflowError(f"Repeated FASTQ: {path}")
-            used_reads.add(canonical)
-        SAMPLES[sample] = {"reads": reads, "batch": (row.get("batch") or "").strip()}
-        GROUPS[cell][condition].append(sample)
+df = pd.read_csv(SHEET, sep="\t", dtype=str).fillna("")
+df["reads"] = df["fastq"].str.split(";").apply(lambda xs: [x.strip() for x in xs])
 
-if not SAMPLES:
-    raise WorkflowError("Empty sample sheet")
-USE_BATCH = any(s["batch"] for s in SAMPLES.values())
-if USE_BATCH and not all(s["batch"] for s in SAMPLES.values()):
-    raise WorkflowError("If batch is provided, every sample must have a batch")
+SAMPLES = df.set_index("sample")[["reads"]].to_dict("index")
+
+GROUPS = {
+    (cohort, cell): sub.groupby("condition", sort=False)["sample"].apply(list).to_dict()
+    for (cohort, cell), sub in df.groupby(["cohort", "cell_line"], sort=False)
+}
+
+GROUP_IDS = {
+    f"{cohort}_{cell}_{cond}": ids
+    for (cohort, cell), conds in GROUPS.items()
+    for cond, ids in conds.items()
+}
+
 COMPARISONS = {}
-for cell, conditions in GROUPS.items():
-    if len(conditions) < 2:
-        raise WorkflowError(f"At least two conditions needed for {cell}")
-    for condition, samples in conditions.items():
-        if len(samples) < 2:
-            raise WorkflowError(f"At least two biological replicates needed: {cell}/{condition}")
-    ordered = sorted(conditions, key=lambda c: c != "WT")
-    for control, treatment in combinations(ordered, 2):
-        name = f"{cell}_{treatment}_vs_{control}"
-        if name in COMPARISONS:
-            raise WorkflowError(f"Comparison name collision: {name}")
-        ids = conditions[control] + conditions[treatment]
-        COMPARISONS[name] = dict(control=conditions[control], treatment=conditions[treatment],
-                                 control_name=control, treatment_name=treatment,
-                                 batch=[SAMPLES[s]["batch"] for s in ids] if USE_BATCH else [])
+for (cohort, cell), conds in GROUPS.items():
+  ordered = sorted(conds, key=lambda c: c != "WT")
+  for ctrl, trt in combinations(ordered, 2):
+    COMPARISONS[f"{cohort}_{cell}_{trt}_vs_{ctrl}"] = {
+        "control": conds[ctrl],
+        "treatment": conds[trt],
+        "control_name": ctrl,
+        "treatment_name": trt,
+    }
+
 SAMPLE_IDS = list(SAMPLES)
 COMP_IDS = list(COMPARISONS)
-GROUP_IDS = {}
-for cell, conditions in GROUPS.items():
-    for condition, ids in conditions.items():
-        key = f"{cell}_{condition}"
-        if key in GROUP_IDS:
-            raise WorkflowError(f"Group name collision: {key}")
-        GROUP_IDS[key] = ids
 
-def p(path):
+def expand_path(path):
     return f"{OUT}/{path}"
 
 def compare(wc, key):
     return COMPARISONS[wc.comparison][key]
 
-BASIC = ["DESeq2_results_annotated.csv", "normalized_counts.csv", "pca_plot.pdf",
-         "GO_enrichment_up.csv", "GO_enrichment_down.csv", "GO_dotplot_up.pdf", "GO_dotplot_down.pdf", "processed.done"]
 STRICT = ["DESeq2_strict_results.csv", "DESeq2_strict_shrunk.csv", "normalized_counts.csv",
           "pca_plot.pdf", "volcano_plot.pdf", "processed.done"]
 STRICT_GO = ["GO_enrichment_up_strict.csv", "GO_enrichment_down_strict.csv",
@@ -100,58 +71,49 @@ STRICT_GO = ["GO_enrichment_up_strict.csv", "GO_enrichment_down_strict.csv",
 
 rule all:
     input:
-        p("counts/final_counts.tsv"), p("comparisons.tsv"),
-        expand(p("qc/{sample}_fastqc.{ext}"), sample=SAMPLE_IDS, ext=["html", "zip"]),
-        expand(p("deseq/{comparison}_{suffix}"), comparison=COMP_IDS, suffix=BASIC + STRICT_GO),
-        expand(p("deseq_strict/{comparison}_{suffix}"), comparison=COMP_IDS, suffix=STRICT)
+        expand_path("counts/final_counts.tsv"), expand_path("comparisons.tsv"),
+        expand(expand_path("qc/{sample}_fastqc.{ext}"), sample=SAMPLE_IDS, ext=["html", "zip"]),
+        expand(expand_path("deseq_strict/{comparison}_{file_type}"), comparison=COMP_IDS, file_type=STRICT)
 
-rule comparison_manifest:
-    input: SHEET
-    output: p("comparisons.tsv")
-    run:
-        with open(output[0], "w", newline="") as handle:
-            writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
-            writer.writerow(["comparison", "control", "treatment", "control_samples", "treatment_samples"])
-            for name, comp in COMPARISONS.items():
-                writer.writerow([name, comp["control_name"], comp["treatment_name"],
-                                 ";".join(comp["control"]), ";".join(comp["treatment"])])
 
 rule prepare_reads:
-    input: lambda wc: SAMPLES[wc.sample]["reads"]
-    output: temp(p("prepared/{sample}.fastq.gz"))
-    run:
-        import shutil
-        target = Path(output[0])
-        if len(input) == 1:
-            target.symlink_to(Path(input[0]).resolve())
-        else:
-            # Concatenate gzip members; zcat and modern FastQC read all members.
-            with target.open("wb") as dest:
-                for source in input:
-                    with open(source, "rb") as src:
-                        shutil.copyfileobj(src, dest, length=1024 * 1024)
+    input:
+        lambda wc: SAMPLES[wc.sample]["reads"]
+    output:
+        temp(expand_path("prepared/{sample}.fastq.gz"))
+    shell:
+        """
+        files=({input})
+        if [ "${{#files[@]}}" -eq 1 ]; then
+            ln -snf "$(readlink -f "${{files[0]}}")" "{output}"
+        else
+            cat "${{files[@]}}" > "{output}"
+        fi
+        """
 
 rule fastqc:
-    input: p("prepared/{sample}.fastq.gz")
+    input: expand_path("prepared/{sample}.fastq.gz")
     output:
-        html=p("qc/{sample}_fastqc.html"), zip=p("qc/{sample}_fastqc.zip")
-    params: outdir=p("qc")
+        html=expand_path("qc/{sample}_fastqc.html"), zip=expand_path("qc/{sample}_fastqc.zip")
+    params: outdir=expand_path("qc")
     threads: 4
-    conda: "envs/fastqc.yaml"
-    shell: "fastqc -t {threads} -o {params.outdir:q} {input:q}"
+    conda: "biotools"
+    shell: "fastqc -t {threads} -o {params.outdir} {input}"
 
 rule star_align:
     input:
-        reads=p("prepared/{sample}.fastq.gz"),
+        reads=expand_path("prepared/{sample}.fastq.gz"),
         index=[str(Path(GENOME) / x) for x in ("Genome", "SA", "SAindex", "genomeParameters.txt")]
     output:
-        bam=p("bams/{sample}Aligned.sortedByCoord.out.bam"),
-        metrics=p("bams/{sample}Log.final.out")
+        bam=expand_path("bams/{sample}Aligned.sortedByCoord.out.bam"),
+        metrics=expand_path("bams/{sample}Log.final.out")
     params:
-        genome=GENOME, prefix=p("bams/{sample}")
+        genome=GENOME, 
+        prefix=expand_path("bams/{sample}"),
+        sort_ram=int(STAR_MEM * 1024 * 1024 * 0.75)
     threads: THREADS
     resources: mem_mb=STAR_MEM
-    conda: "envs/star.yaml"
+    conda: "rna"
     shell:
         """
         STAR --runThreadN {threads} \
@@ -160,92 +122,115 @@ rule star_align:
              --readFilesIn {input.reads:q} \
              --outSAMtype BAM SortedByCoordinate \
              --outFileNamePrefix {params.prefix:q} \
-             --outFilterMismatchNoverLmax 0.05
+             --outFilterMismatchNoverLmax 0.05 \
+             --limitBAMsortRAM {params.sort_ram} 
         """
 
 rule htseq_count:
     input:
-        bam=p("bams/{sample}Aligned.sortedByCoord.out.bam"), gtf=GTF
-    output: p("counts/{sample}.counts")
+        bam=expand_path("bams/{sample}Aligned.sortedByCoord.out.bam"), gtf=GTF
+    output: expand_path("counts/{sample}.counts")
     params: stranded=STRANDED
-    conda: "envs/htseq.yaml"
-    shell: "htseq-count -f bam -r pos -s {params.stranded:q} {input.bam:q} {input.gtf:q} > {output:q}"
+    conda: "rna"
+    shell: "htseq-count -f bam -r pos -s {params.stranded} {input.bam} {input.gtf} > {output}"
 
-rule combine_counts:
-    input: expand(p("counts/{sample}.counts"), sample=SAMPLE_IDS)
-    output: p("counts/final_counts.tsv")
-    params: samples=SAMPLE_IDS
-    script: "script/combine_counts.py"
-
-rule run_deseq:
+rule init_gene_column:
     input:
-        counts=p("counts/final_counts.tsv"), manifest=p("comparisons.tsv")
+        "counts/trimmed_filtered_{first_sample}_counts.txt"
     output:
-        res_annotated=p("deseq/{comparison}_DESeq2_results_annotated.csv"),
-        norm_counts=p("deseq/{comparison}_normalized_counts.csv"),
-        pca_plot=p("deseq/{comparison}_pca_plot.pdf"),
-        go_up=p("deseq/{comparison}_GO_enrichment_up.csv"),
-        go_down=p("deseq/{comparison}_GO_enrichment_down.csv"),
-        plot_up=p("deseq/{comparison}_GO_dotplot_up.pdf"),
-        plot_down=p("deseq/{comparison}_GO_dotplot_down.pdf"),
-        done=touch(p("deseq/{comparison}_processed.done"))
+        "counts/final_counts_genes.txt"
+    shell:
+        r"""
+        mkdir -p $(dirname {output})
+        awk -F'\t' -v OFS='\t' '
+            BEGIN { print "GeneID" }
+            $1 !~ /^__/ { print $1 }
+        ' {input} > {output}
+        """
+
+rule add_all_counts:
+    input:
+        genes="counts/final_counts_genes.txt",
+        counts=expand("counts/trimmed_filtered_{sample}_counts.txt", sample=SAMPLES)
+    output:
+        "counts/final_counts.txt"
     params:
-        control_samples=lambda wc: compare(wc, "control"),
-        treatment_samples=lambda wc: compare(wc, "treatment"),
-        control_name=lambda wc: compare(wc, "control_name"),
-        treatment_name=lambda wc: compare(wc, "treatment_name"),
-        batch=lambda wc: compare(wc, "batch"),
-        padj=PADJ, log2fc=LFC
-    conda: "envs/deseq2.yaml"
-    script: "script/deseq.R"
+        samples=" ".join(SAMPLES)
+    shell:
+        r"""
+        awk -F'\t' -v OFS='\t' -v sample_str="{params.samples}" '
+            BEGIN {{
+                n = split(sample_str, s, " ")
+            }}
+            NR == FNR {{
+                if (FNR == 1) {{
+                    hdr = $1
+                    for (i = 1; i <= n; i++) hdr = hdr OFS s[i]
+                    print hdr
+                    next
+                }}
+                genes[++g_total] = $1
+                next
+            }}
+            $1 !~ /^__/ {{
+                val[$1, ARGIND - 1] = $2
+            }}
+            END {{
+                for (g = 1; g <= g_total; g++) {{
+                    id = genes[g]
+                    row = id
+                    for (f = 1; f <= n; f++) {{
+                        row = row OFS (((id, f) in val) ? val[id, f] : 0)
+                    }}
+                    print row
+                }}
+            }}
+        ' {input.genes} {input.counts} > {output}
+        """
 
 rule run_deseq_strict:
     input:
-        counts=p("counts/final_counts.tsv"), manifest=p("comparisons.tsv")
+        counts=expand_path("counts/final_counts.tsv"), manifest=expand_path("comparisons.tsv")
     output:
-        res_strict=p("deseq_strict/{comparison}_DESeq2_strict_results.csv"),
-        res_shrunk=p("deseq_strict/{comparison}_DESeq2_strict_shrunk.csv"),
-        norm_counts=p("deseq_strict/{comparison}_normalized_counts.csv"),
-        pca_plot=p("deseq_strict/{comparison}_pca_plot.pdf"),
-        volcano_plot=p("deseq_strict/{comparison}_volcano_plot.pdf"),
-        go_up=p("deseq/{comparison}_GO_enrichment_up_strict.csv"),
-        go_down=p("deseq/{comparison}_GO_enrichment_down_strict.csv"),
-        plot_up=p("deseq/{comparison}_GO_dotplot_up_strict.pdf"),
-        plot_down=p("deseq/{comparison}_GO_dotplot_down_strict.pdf"),
-        done=touch(p("deseq_strict/{comparison}_processed.done"))
+        res_strict=expand_path("deseq_strict/{comparison}_DESeq2_strict_results.csv"),
+        res_shrunk=expand_path("deseq_strict/{comparison}_DESeq2_strict_shrunk.csv"),
+        norm_counts=expand_path("deseq_strict/{comparison}_normalized_counts.csv"),
+        pca_plot=expand_path("deseq_strict/{comparison}_pca_plot.pdf"),
+        volcano_plot=expand_path("deseq_strict/{comparison}_volcano_plot.pdf"),
+        go_up=expand_path("deseq/{comparison}_GO_enrichment_up_strict.csv"),
+        go_down=expand_path("deseq/{comparison}_GO_enrichment_down_strict.csv"),
+        plot_up=expand_path("deseq/{comparison}_GO_dotplot_up_strict.pdf"),
+        plot_down=expand_path("deseq/{comparison}_GO_dotplot_down_strict.pdf"),
+        done=touch(expand_path("deseq_strict/{comparison}_processed.done"))
     params:
         control_samples=lambda wc: compare(wc, "control"),
         treatment_samples=lambda wc: compare(wc, "treatment"),
         control_name=lambda wc: compare(wc, "control_name"),
         treatment_name=lambda wc: compare(wc, "treatment_name"),
         batch=lambda wc: compare(wc, "batch")
-    conda: "envs/deseq2.yaml"
+    conda: "rna"
     script: "script/deseq_strict.R"
 
 # Optional tracks, generated from this workflow's BAMs, not external hardcoded BAMs.
-rule coverage:
-    input:
-        expand(p("wigs/samples/{sample}.CPM.bw"), sample=SAMPLE_IDS),
-        expand(p("wigs/groups/{group}.CPM.bw"), group=list(GROUP_IDS))
 
 rule index_bam:
-    input: p("bams/{sample}Aligned.sortedByCoord.out.bam")
-    output: p("bams/{sample}Aligned.sortedByCoord.out.bam.bai")
-    conda: "envs/coverage.yaml"
-    shell: "samtools index {input:q} {output:q}"
+    input: expand_path("bams/{sample}Aligned.sortedByCoord.out.bam")
+    output: expand_path("bams/{sample}Aligned.sortedByCoord.out.bam.bai")
+    conda: "biotools"
+    shell: "samtools index {input}"
 
 rule generate_wig:
     input:
-        bam=p("bams/{sample}Aligned.sortedByCoord.out.bam"),
-        bai=p("bams/{sample}Aligned.sortedByCoord.out.bam.bai")
-    output: wig=p("wigs/samples/{sample}.CPM.bw")
-    threads: 4
-    conda: "envs/coverage.yaml"
-    shell: "bamCoverage -b {input.bam:q} -o {output.wig:q} --normalizeUsing CPM -p {threads}"
+        bam=expand_path("bams/{sample}Aligned.sortedByCoord.out.bam"),
+        bai=expand_path("bams/{sample}Aligned.sortedByCoord.out.bam.bai")
+    output: wig=expand_path("wigs/samples/{sample}.CPM.bw")
+    threads: 8
+    conda: "chip-seq"
+    shell: "bamCoverage -b {input.bam} -o {output.wig} --normalizeUsing CPM -p {threads}"
 
 rule average_wigs:
-    input: lambda wc: expand(p("wigs/samples/{sample}.CPM.bw"), sample=GROUP_IDS[wc.group])
-    output: p("wigs/groups/{group}.CPM.bw")
+    input: lambda wc: expand(expand_path("wigs/samples/{sample}.CPM.bw"), sample=GROUP_IDS[wc.group])
+    output: expand_path("wigs/groups/{group}.CPM.bw")
     threads: 4
-    conda: "envs/coverage.yaml"
+    conda: "chip-seq"
     shell: "bigwigAverage -b {input:q} -o {output:q} -p {threads}"
