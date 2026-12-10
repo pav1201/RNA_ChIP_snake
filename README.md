@@ -28,8 +28,6 @@ snakemake --configfile config.yaml --use-conda
 | `star_threads` | Threads per STAR job | 16 |
 | `star_mem_mb` | Scheduler memory reservation per STAR job (MB) | 40000 |
 | `strandedness` | HTSeq strandedness: `no`, `yes`, `reverse` | `no` |
-| `padj` | Basic GO input gene adjusted p-value cutoff | 0.05 |
-| `log2fc` | Basic GO input gene absolute log2 fold-change cutoff | 1 |
 
 Paths may be absolute or relative to the working directory.
 
