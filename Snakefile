@@ -53,7 +53,14 @@ for (cohort, cell), conds in GROUPS.items():
         "treatment": conds[trt],
         "control_name": ctrl,
         "treatment_name": trt,
+        "cohort": cohort,
+        "cell_line": cell
     }
+
+COMPS_BY_GROUP = {}
+for comp, info in COMPARISONS.items():
+    group = f'{info["cohort"]}_{info["cell_line"]}'
+    COMPS_BY_GROUP.setdefault(group, []).append(comp)
 
 SAMPLE_IDS = list(SAMPLES)
 COMP_IDS = list(COMPARISONS)
@@ -73,7 +80,9 @@ rule all:
     input:
         expand_path("counts/final_counts.tsv"),
         # expand(expand_path("qc/{sample}_fastqc.{ext}"), sample=SAMPLE_IDS, ext=["html", "zip"]),
-        expand(expand_path("deseq_strict/{comparison}_processed.done"), comparison=COMP_IDS)
+        expand(expand_path("deseq_strict/{comparison}_processed.done"), comparison=COMP_IDS),
+        expand(expand_path("pairwise/{group}_merged_DESeq2_strict_shrunk.tsv"),
+               group=list(COMPS_BY_GROUP))
 
 
 rule prepare_reads:
@@ -209,6 +218,25 @@ rule run_deseq:
         log2fc=LFC
     conda: "rna"
     script: "script/deseq_strict.R"
+
+rule merge_deseq_by_cohort:
+    input:
+        lambda wc: expand(
+            expand_path("deseq_strict/{comparison}_DESeq2_strict_shrunk.csv"),
+            comparison=COMPS_BY_GROUP[wc.group]
+        )
+    output:
+        expand_path("pairwise/{group}_merged_DESeq2_strict_shrunk.tsv")
+    params:
+        comps=lambda wc: COMPS_BY_GROUP[wc.group],
+        meta=lambda wc: {
+            c: {k: COMPARISONS[c][k] for k in
+                ("cohort", "cell_line", "control_name", "treatment_name")}
+            for c in COMPS_BY_GROUP[wc.group]
+        },
+    conda: "rna"
+    script: "script/merge_by_cohort.py"
+
 
 # Optional tracks, generated from this workflow's BAMs, not external hardcoded BAMs.
 
