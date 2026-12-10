@@ -1,7 +1,7 @@
 # Copy to config.yaml and edit. All paths relative to the working directory.
 samples: samples.pairwise.example.tsv
-star_index: reference/star_index
-gtf: reference/annotation.gtf
+star_index: /mnt/storage/lab3/Abramov/reference/hg38
+gtf: /mnt/storage/lab3/Abramov/reference/hg38/gencode.v46.basic.annotation.gtf
 output_dir: results
 star_threads: 16
 star_mem_mb: 40000

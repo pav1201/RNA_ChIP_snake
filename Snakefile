@@ -84,6 +84,10 @@ rule prepare_reads:
     shell:
         """
         files=({input})
+        # check files for existance
+        for f in "${{files[@]}}"; do
+            [ -e "$f" ] || { echo "ERROR: missing input: $f" >&2; exit 1; } ;
+        done
         if [ "${{#files[@]}}" -eq 1 ]; then
             ln -snf "$(readlink -f "${{files[0]}}")" "{output}"
         else
