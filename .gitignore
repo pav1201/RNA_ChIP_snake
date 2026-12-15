@@ -17,3 +17,4 @@ __pycache__/
 RNA_postanalysis_*/
 RNA_postanalysis_*.zip
 /samples.pairwise.tsv
+create_files.sh
