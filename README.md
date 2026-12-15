@@ -4,8 +4,7 @@ Single-end human RNA-seq with STAR, HTSeq-count and independent strict DESeq2
 contrasts. This is the only supported workflow; no cohort-wide normalization
 is performed. Earlier workflows remain available in Git history.
 
-`Snakefile` is the canonical entry point. `Snakefile.cohorts` includes the same
-workflow for compatibility with existing launch commands.
+`Snakefile` is the canonical entry point.
 
 | Cohort | Conditions (biological replicates) | Sequencing years | Pairs |
 |---|---|---|---:|
