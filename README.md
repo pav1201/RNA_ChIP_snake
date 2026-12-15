@@ -178,27 +178,6 @@ networks are enabled by default; PDF and networks can be disabled in settings.
 The notebook is self-contained. After changing design or export code, regenerate
 its embedded cells with `python script/sync_notebook.py` (no network required).
 
-## Tests
-
-```bash
-python script/sync_notebook.py --check
-python tests/test_pairwise.py
-python tests/test_pairwise_notebook.py
-```
-
-The tests use synthetic counts and local GMT fixtures; no real sequencing data
-or web requests. The notebook tests require the Colab Python packages.
-For R numerical regression on the server, compare a pre-refactor script with
-the current script using the same raw count matrix and package versions:
-
-```bash
-git show 645767877897f858a1ff93e2d1966c1a797d7f8c:script/pairwise_strict.R > /tmp/previous_pairwise_strict.R
-# Activate the existing strict R environment before running.
-# Fourth argument is the number of control columns (the matrix is control first).
-Rscript --vanilla tests/compare_strict.R /tmp/previous_pairwise_strict.R \
-  results/pairwise/matrices/HEK_2025_TRIM28_KO_vs_WT.tsv /path/to/annotation.gtf 3
-```
-
 This tests the complete output table and size factors with the same RNG seed;
 it does not run STAR or HTSeq. For comparisons with batch covariates, supply an
 additional comma-separated argument with batch labels in count matrix column
