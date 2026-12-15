@@ -1,15 +1,11 @@
 # Copy to config.yaml and edit. All paths relative to the working directory.
-samples: samples.tsv
 star_index: reference/star_index
 gtf: reference/annotation.gtf
 output_dir: results
 star_threads: 16
 star_mem_mb: 40000
 strandedness: "no"
-padj: 0.05 # Basic GO gene selection only
-log2fc: 1 # Basic GO gene selection only
 
-# Strict pairwise workflow (Snakefile.cohorts):
 pairwise_samples: samples.pairwise.tsv
 bulk_reads_dir: data/bulk
 reuse_pairwise_counts: false # turn on only after verifying matching raw counts

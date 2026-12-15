@@ -1,144 +1,206 @@
 # RNA_ChIP_snake
 
-Configurable Snakemake workflow for single-end human bulk RNA-seq, pairwise differential expression and optional CPM-normalized bigWig tracks for integration with ChIP-seq. Based on the original FastQC → STAR → HTSeq-count → DESeq2 workflow. ChIP-seq peak calling itself is not included.
+Single-end human RNA-seq with STAR, HTSeq-count and independent strict DESeq2
+contrasts. This is the only supported workflow; no cohort-wide normalization
+is performed. Earlier workflows remain available in Git history.
 
-## Recommended analysis: strict independent pairwise contrasts
+`Snakefile` is the canonical entry point. `Snakefile.cohorts` includes the same
+workflow for compatibility with existing launch commands.
 
-The current experiment uses `Snakefile.cohorts` with `samples.pairwise.example.tsv`.
-There are 34 biological samples, 19 unique contrasts, and four aggregate tables.
-Each contrast gets its own filtered count matrix, DESeq2 size factors and dispersions.
-No cohort-wide normalization or PCA is used.
-
-| Cohort | Conditions | Sequencing year(s) | Contrasts |
+| Cohort | Conditions (biological replicates) | Sequencing years | Pairs |
 |---|---|---|---:|
-| HEK_2016 | WT old, K42R, Kaiso KO | 2016 | 3 |
-| HEK_2025 | WT, TRIM28 KO | 2025 | 1 |
-| Caki-1 | WT, TRIM28 KO, DKO, E535, K42R, Kaiso KO | 2019/2021/2023 | 15 |
+| HEK_2016 | WT old (3), K42R (3), Kaiso KO (3) | 2016 | 3 |
+| HEK_2025 | WT (3), TRIM28 KO (3) | 2025 | 1 |
+| Caki | WT (3), TRIM28 KO (3), DKO (3), E535 (3), K42R (4), Kaiso KO (3) | WT/Kaiso KO 2019; E535 2021; other 2023 | 15 |
 
-Caki Kaiso KO replicate 1 is excluded; K42R has four replicates. The `year` field
-is included in the manifest. Cross-year Caki contrasts are descriptive because
-sequencing year and genotype are confounded (11 contrasts).
+34 biological samples, 19 unique contrasts (3 HEK 2016, 1 HEK 2025, 15 Caki). All unordered pairs within each cohort;
+no cross-year HEK pairs and no cross-cell-line comparisons. Positive log2FC means
+higher expression in the numerator (before _vs_; denominator follows).
+Caki Kaiso KO replicate 1 is deliberately excluded, replicates 2–4 retained.
+Caki E535 clones 4/7/33 and DKO clones 1/4/6 are independent biological replicates.
+Caki K42R has four biological replicates (no downsampling).
 
-See [README_cohorts.md](README_cohorts.md) for sample membership, prerequisites,
-raw count reuse, strict criteria, SLURM and output details.
+## Setup
 
-```bash
-cp samples.pairwise.example.tsv samples.pairwise.tsv
-# Edit config.yaml and provide the directory containing the bulk FASTQs.
-snakemake -s Snakefile.cohorts --configfile config.yaml --use-conda --cores 16 --config bulk_reads_dir=/path/to/bulk -n
-snakemake -s Snakefile.cohorts --configfile config.yaml --use-conda --cores 16 --resources mem_mb=40000 --config bulk_reads_dir=/path/to/bulk --rerun-incomplete
-```
-
-The four CSV/XLSX files are `all_HEK_2016`, `all_HEK_2025`, `all_Caki`,
-and `Caki_DKO_vs_TRIM_KO` under `results/pairwise/`. The last is the same strict
-contrast already in all_Caki, not an additional fit. All normalized sample
-columns and statistics have explicit contrast prefixes in the machine CSVs. Clean presentation CSVs are in `results/pairwise/tables/`; XLSX and Colab exports use ENSEMBL, SYMBOL, contrast-specific normalized counts, followed by six numeric statistics per contrast, with no technical flags or color fills. See README_cohorts.md for the shrinkage convention.
-
-### Google Colab (current four-table schema)
-
-[Open RNA_pairwise_GO_KEGG.ipynb in Colab](https://colab.research.google.com/github/poandrej23-netizen/RNA_ChIP_snake/blob/main/notebooks/RNA_pairwise_GO_KEGG.ipynb).
-Upload the four CSVs to `/content`. The notebook creates XLSX, pair-local QC and
-DE plots, GO/KEGG tables and figures. The DKO/TRIM28 contrast is not tested twice.
-Strict analysis uses IHW padj < 0.01 and absolute apeglm-shrunk log2FC > 1.
-The historical workbook/three-table notebook is not compatible with the new schema.
-
-The 19-contrast DAG was dry-run using Snakemake 9.27.2 and dummy files. Python
-integration tests passed with synthetic data; actual R/SLURM execution requires
-the lab server and DESeq2, IHW and apeglm.
-
-## Legacy all-pairs workflow
-
-The following sections document the original generic workflow. Do not use its mixed-year HEK comparisons for the current experiment.
-
-## Quick start
-
-Requirements: Linux, Conda/Mamba, Snakemake 8 or 9, an existing STAR index and a matching human GTF. Use the same genome assembly and annotation release for all samples. The original analysis used hg38 / GENCODE v46 basic. The workflow does not download or build references.
+Requirements: Snakemake 8/9, STAR, HTSeq-count, matching STAR index/GTF (hg38
+GENCODE v46 basic in the original experiment), and an existing R environment
+that loads **DESeq2, IHW and apeglm**. Verify the library strandedness and
+single-end FASTQs before running. The workflow does not download the reference
+or install R packages itself; FastQC is not part of this pairwise workflow.
 
 ```bash
-git clone https://github.com/poandrej23-netizen/RNA_ChIP_snake.git
-cd RNA_ChIP_snake
-conda create -n rna-snake -c conda-forge -c bioconda snakemake=8
-conda activate rna-snake
 cp config.example.yaml config.yaml
-cp samples.example.tsv samples.tsv
-# Edit config.yaml and samples.tsv for your machine.
-snakemake --configfile config.yaml --cores 16 --resources mem_mb=40000 --use-conda -n
-snakemake --configfile config.yaml --cores 16 --resources mem_mb=40000 --use-conda --rerun-incomplete
+cp samples.pairwise.example.tsv samples.pairwise.tsv
+# Edit the config and manifest to match your local files.
+conda activate snakemake
+export PATH="$(conda info --base)/bin:$PATH"
+export SLURM_EXPORT_ENV=ALL
 ```
 
-Adjust cores and memory to your machine; a human STAR index usually requires substantial RAM. The example reserves 40,000 MB per STAR job in the scheduler; this is not a hard limit or guarantee of actual memory use. Avoid launching multiple STAR jobs unless memory allows it. Environment specifications are provided but not fully locked; solve them before production use. Use the STAR version compatible with your index, or rebuild the index. On a machine with software installed in PATH, the workflow can also be run without `--use-conda`.
+All input paths are relative to the Snakemake working directory unless absolute.
+The manifest's `{bulk}` placeholder is expanded using `bulk_reads_dir`.
+An optional `batch` column must be complete within each comparison.
+Existing manifests with the former `display` column still work.
 
-## Configuration
+Before submitting jobs, check the intended **already installed** R environment:
 
-| Key | Meaning |
+```bash
+conda run -n rna Rscript --vanilla -e 'library(DESeq2); library(IHW); library(apeglm)'
+```
+
+If that check fails, use the existing environment which contains all three
+packages. For an existing Snakemake Conda prefix, check it with
+`conda run -p /path/to/existing/env Rscript --vanilla -e 'library(DESeq2); library(IHW); library(apeglm)'`.
+Set `deseq_env` to an existing named environment or its absolute prefix in your
+local config (or `--config deseq_env=/path/to/existing/env`). Do not install
+or substitute packages if your server cannot reach Conda/Bioconductor.
+The optional `envs/pairwise_strict.yaml` is for new installations only.
+
+### Launch
+
+```bash
+# Dry run
+snakemake --configfile config.yaml --use-conda --cores 16 -n \
+  --config bulk_reads_dir=/path/to/bulk
+
+# SLURM (adjust partition and resource limits to the cluster)
+snakemake --configfile config.yaml --use-conda --executor slurm --jobs 5 --cores 16 \
+  --default-resources slurm_partition=YOUR_CPU_PARTITION mem_mb=4000 runtime=120 \
+  --latency-wait 120 --rerun-incomplete --config bulk_reads_dir=/path/to/bulk
+```
+
+The previous `-s Snakefile.cohorts` argument is still accepted. Existing
+`config.yaml`, `samples.pairwise.tsv`, BAMs and raw counts remain compatible.
+Results are written under `results/pairwise/` by default. Local inputs and
+production results are not committed.
+
+| Config key | Meaning |
 |---|---|
-| samples | Tab-separated sample metadata |
-| star_index | Directory containing a STAR index |
-| gtf | Matching GTF annotation |
-| output_dir | Output root, default results |
-| star_threads | Threads per STAR job |
-| star_mem_mb | Scheduler memory reservation per STAR job (MB) |
-| strandedness | HTSeq library strandedness: no, yes, reverse; verify library protocol |
-| padj | Basic GO input gene adjusted p-value cutoff (default 0.05) |
-| log2fc | Basic GO input gene absolute log2 fold-change cutoff (default 1) |
+| `star_index`, `gtf` | Matching genome index and annotation |
+| `pairwise_samples`, `bulk_reads_dir` | Sample manifest and bulk FASTQ root |
+| `output_dir` | Results root (default results) |
+| `star_threads`, `star_mem_mb` | Alignment resources |
+| `strandedness` | HTSeq strandedness: no, yes or reverse |
+| `deseq_env` | Existing Conda environment with the strict R packages |
+| `reuse_pairwise_counts` | Reuse verified raw counts (default false) |
+| `pairwise_excel` | Export Excel (default true); false requires only CSV tools |
 
-Paths may be absolute or relative to the Snakemake working directory. No institution-specific paths are committed. Local config and sample files, raw data and default results are gitignored. Use `--directory` to run in a separate working directory if needed; input paths are resolved from that directory, not from the location of the Snakefile or sample sheet.
+If existing raw HTSeq counts have verified matching sample identities, STAR
+parameters, strandedness and GTF, add `reuse_pairwise_counts=True` to
+`--config`. It searches the exact reuse_count_id in the historical
+`results/cohorts/counts` and `results/counts` directories, in that order.
+This does not run either historical workflow or reuse normalized data.
+STAR and HTSeq run once for each sample without reused counts.
+If Excel package installation fails, use `pairwise_excel=False` and convert in
+Colab; CSV reports need only the Python standard library.
 
-### Sample sheet
+## Statistical mechanics
 
-One row per biological sample, with columns `sample`, `cell_line`, `condition`, `fastq`. Separate multiple technical FASTQ parts belonging to the **same** sample using semicolons. An optional `batch` column can be filled for every sample; each pair uses `~ batch + condition` if more than one batch is present. Confounded designs fail explicitly. Do not use biological clone IDs as batch automatically.
+For **each pair** independently:
+1. Merge only its 6 or 7 raw count files by exact versioned gene IDs; discard HTSeq
+   summary rows. Reject different gene sets.
+2. Retain genes with >=10 counts in at least min(n_control,n_treatment) samples.
+3. Construct a new DESeqDataSet with design ~condition; fit DESeq2 on retained genes
+   only, estimating size factors/dispersion from this pair. No overall normalization,
+   common dispersions, VST, or post-hoc recentering.
+4. Wald threshold test: lfcThreshold=1, altHypothesis="greaterAbs",
+   filterFun=ihw, alpha=0.01, with explicit numerator/denominator.
+5. Apply apeglm shrinkage to the condition coefficient using the original threshold-test result. Strict Up/Down: padj < 0.01 and shrunk LFC > 1 / < -1.
+   Raw LFC/SE, shrunk LFC/SE and threshold-test stat/pvalue/padj all retained.
+6. Export DESeq2 normalized counts for each sample (raw/size factor) and size factors
+   from this pair. Full gene list retained: prefiltered genes have blank numerical
+   results and status Filtered; retained genes with unavailable inference are
+   Not_tested; tested nonsignificant genes are NS.
 
-The example includes 21 biological samples and 24 single-end FASTQs. The DKO paths are placeholders for the two sequencing parts of each of three clones; edit them to match your local files. For a given clone, both parts must originate from the same biological library; do not merge separate biological replicates or paired-end mates. Concatenating gzip members preserves reads. Single-part samples use symlinks to avoid copying raw files. Temporary prepared FASTQs are cleaned by Snakemake after use.
+Only a separate optional, fully specified and identifiable batch covariate is
+included if present. The year column is metadata, never automatically used as a
+batch term: sequencing year is perfectly confounded with condition in 11 Caki
+contrasts. A year coefficient cannot remove this confounding. Those contrasts
+are requested descriptive comparisons, not clean estimates of genotype effects.
+Same-year contrasts can have other batch/clone/library confounders as well.
+Pairwise FDR is not a global 19-contrast FDR.
 
-Example contrasts (numerator vs denominator; positive log2FC = higher in the first group):
-
-| Cell line | Comparisons |
-|---|---|
-| Caki | Trim_KO vs WT; DKO vs WT; DKO vs Trim_KO |
-| HEK | K42R vs WT; Kaiso_KO vs WT; Trim_KO vs WT; Kaiso_KO vs K42R; Trim_KO vs K42R; Trim_KO vs Kaiso_KO |
-
-All unordered pairs are generated within each cell line; WT is the reference wherever present. Other comparisons follow condition order in the sample sheet (later vs earlier). No cross-cell-line contrasts, reversed duplicates or unavailable single-Kaiso-KO Caki group are invented. The generated `comparisons.tsv` records the sample membership and direction.
-
-## Workflow and outputs
-
-1. Prepare/merge FASTQ parts and run FastQC.
-2. Align single-end reads with STAR (sorted BAM, mismatch fraction 0.05, original parameters).
-3. Count genes with HTSeq using exon/gene_id defaults and configurable strandedness.
-4. Merge count files by GeneID, checking identical gene sets; exclude HTSeq summary rows from the matrix.
-5. For each pair, use the original separate `script/deseq.R` and `script/deseq_strict.R` scripts with the six samples from that contrast (or all replicates of the two conditions in an expanded design). No pooling across cell lines or fitting a global model. The default design is `~ condition`.
-6. Basic: no explicit gene prefilter; standard DESeq2 Wald test with the original `results(dds, contrast=...)` defaults (including independent filtering and BH adjustment). The original `padj` and `log2fc` settings control the GO input gene selection, not the `results()` alpha (DESeq2 default). The result CSV includes normalized counts (`norm_` columns) and version-stripped `ensembl_id` for each row. Despite the historical `annotated` filename, it does not map symbols.
-7. Strict: prefilter genes with at least 10 reads in at least the size of the smaller group; test absolute log2FC greater than 1 (`greaterAbs`), with `filterFun=ihw`, `alpha=0.01`. Shrink LFC with apeglm using the original threshold-test result object. Export both unshrunk and shrunk tables. Strict volcano/GO gene selection uses adjusted p-value < 0.01 and absolute shrunk log2FC > 1. These strict cutoffs are fixed as in the original script, independent of basic configuration.
-8. In both modes, PCA uses log2(normalized counts + 1), removes zero-variance genes, and runs FactoMineR PCA with unit scaling. GO uses Ensembl IDs, `ont="ALL"` (BP, MF, CC), BH adjustment, `pvalueCutoff=0.05`, `qvalueCutoff=0.2`, separately for up/down genes. The basic background is all result gene IDs; strict background is IDs with nonmissing adjusted p-values in the shrunk table. This preserves the original definitions, including their differences.
-
-The original two R scripts are restored, with only integration/robustness changes: optional batch model (default off), sample validation, explicit printing of ggplot objects to PDF, a corrected basic PCA title, safe handling of NULL GO results, and sanitized strict coefficient names. The original CSV schemas, PCA and enrichment methods and significance thresholds are preserved. Adjusted p-values are per contrast, not across the nine comparisons. Normalized counts are calculated separately for each fit, not jointly across conditions. The count matrix now excludes HTSeq technical summary rows (`__*`), unlike the original shell paste rule; this is intentional and may change the estimates compared with older results if those rows were included. Package versions can also change numerical results.
+## Outputs
 
 ```text
-results/
+results/pairwise/
   comparisons.tsv
-  qc/                   FastQC HTML/ZIP per sample
-  bams/                 STAR BAMs and alignment statistics
-  counts/               Per-sample counts and final_counts.tsv
-  deseq/                Basic DE, normalized counts, PCA, GO CSV/PDF
-                        and strict GO CSV/PDF (suffix _strict)
-  deseq_strict/         Threshold-test DE, apeglm, normalized counts,
-                        PCA, volcano plots
-  wigs/                 Optional sample/group CPM bigWigs
+  gene_annotation.tsv  # mapping extracted once from the same GTF
+  strict/<comparison>.csv
+  strict/<comparison>.size_factors.csv
+  matrices/<comparison>.tsv
+  counts/<sample>.counts
+  bams/<sample>Aligned.sortedByCoord.out.bam
+  tables/<collection>.csv  # clean presentation CSVs
+  all_HEK_2016.csv / .xlsx
+  all_HEK_2025.csv / .xlsx
+  all_Caki.csv / .xlsx
+  Caki_DKO_vs_TRIM_KO.csv / .xlsx
 ```
 
-Run coverage separately if needed:
+The four root CSV aggregates are machine-readable wide tables keyed by GeneID, ENSEMBL and SYMBOL.
+Every other header has a contrast prefix, e.g.
+`Caki_DKO_vs_TRIM28_KO__norm_Caki_DKO_cl1` and
+`Caki_DKO_vs_TRIM28_KO__padj`. A WT sample may have different normalized values
+in different contrasts, as it should. The DKO/TRIM28 aggregate copies its exact
+existing strict pair results (no refit). The gene order and metadata must match
+across pair files, or aggregation fails. No gene statistics are averaged.
+
+Clean presentation CSVs are additionally written to `results/pairwise/tables/` (no additional packages needed). The root XLSX files, when enabled, use the same clean layout: `ENSEMBL`, `SYMBOL`, normalized sample columns, then six metrics per contrast (`baseMean`, `log2FoldChange`, `lfcSE`, `stat`, `pvalue`, `padj`). Sample columns use a contrast suffix, e.g. `WT_1__trim28_ko_vs_wt` (no shared normalization). Displayed LFC is the apeglm-shrunk estimate; lfcSE is the uncertainty reported by apeglm (posterior SD), while stat, pvalue and padj remain the original strict threshold-test values. Raw LFC/SE, filter and status remain available in the machine CSV and are excluded from presentation tables. No fills, no technical flags, blank missing values. Colab creates these clean CSV/XLSX pairs from the unchanged machine-readable CSV inputs. To regenerate presentation CSVs from existing machine CSVs without Snakemake or any new packages:
 
 ```bash
-snakemake coverage --configfile config.yaml --cores 16 --resources mem_mb=40000 --use-conda
+for name in all_HEK_2016 all_HEK_2025 all_Caki Caki_DKO_vs_TRIM_KO; do
+  python script/pairwise_excel.py "results/pairwise/$name.csv" "results/pairwise/tables/$name.csv"
+done
 ```
 
-CPM tracks are unstranded and averaged across biological replicates; they are for visualization, not differential testing.
+## Colab post-analysis
 
-## Interpretation and quality control
+[Open RNA_pairwise_GO_KEGG.ipynb](https://colab.research.google.com/github/poandrej23-netizen/RNA_ChIP_snake/blob/main/notebooks/RNA_pairwise_GO_KEGG.ipynb).
+Upload the four **new** CSVs from results/pairwise directly to /content.
+Run all cells. The notebook installs missing Python libraries in Colab only, validates the
+new schema, exports XLSX, and plots pair-specific PCA, sample correlations,
+volcano/MA and heatmaps. There is no cohort-wide PCA on incompatible normalized data.
+The DKO/TRIM28 standalone table is checked against all_Caki and not tested twice.
 
-Review FastQC, STAR Log.final.out, and HTSeq summary rows before interpreting DE results. Verify sample labels, single-end layout, strandedness, reference compatibility, and technical/biological replicate definitions. The example uses the supplied current HEK WT samples; it does not silently substitute the earlier HEK_WT_old samples.
+GO BP/MF/CC (Enrichr 2023) and human KEGG 2021 are downloaded/cached as GMT.
+ORA is calculated locally for strict Up and Down lists separately: contrast-specific
+tested, uniquely mapped and annotated genes as background, hypergeometric test
+and BH correction within each library/direction/contrast; default ORA FDR < 0.05.
+Up to 152 analysis slots (19 x 4 x 2), with empty lists recorded rather than
+fabricated enrichment. Dot plots and gene–term membership networks use significant
+terms. All results and exact GMT snapshots are packaged into a ZIP.
 
-The DKO sequencing runs may differ from the WT and single-KO libraries in batch, preparation, or clone history. Merging technical runs does not correct batch effects. If batch is completely confounded with genotype, the biological effect is not independently identifiable. Check the actual design and metadata before drawing conclusions, particularly for DKO vs WT / TRIM28 KO. Pairwise comparisons do not establish a TRIM28 × Kaiso interaction: a factorial interaction test would require the missing Caki single-Kaiso-KO condition.
+PCA uses scikit-learn on log2(pair-local normalized counts + 1), with the
+500 most variable retained genes and no additional scaling. ORA uses SciPy's
+hypergeometric tail and Benjamini–Hochberg correction. PNG/PDF and gene–term
+networks are enabled by default; PDF and networks can be disabled in settings.
+The notebook is self-contained. After changing design or export code, regenerate
+its embedded cells with `python script/sync_notebook.py` (no network required).
 
-## Validation status
+## Tests
 
-The Python metadata/comparison logic and count matrix construction can be checked without bioinformatics dependencies (`python tests/test_workflow_logic.py`). Review and dry-run on the target system before production analysis. The original R scripts were supplied and integrated. Raw FASTQs and references are not included. R execution, environment resolution, full Snakemake DAG and end-to-end numerical equivalence have not been tested here.
+```bash
+python script/sync_notebook.py --check
+python tests/test_pairwise.py
+python tests/test_pairwise_notebook.py
+```
+
+The tests use synthetic counts and local GMT fixtures; no real sequencing data
+or web requests. The notebook tests require the Colab Python packages.
+For R numerical regression on the server, compare a pre-refactor script with
+the current script using the same raw count matrix and package versions:
+
+```bash
+git show 645767877897f858a1ff93e2d1966c1a797d7f8c:script/pairwise_strict.R > /tmp/previous_pairwise_strict.R
+# Activate the existing strict R environment before running.
+# Fourth argument is the number of control columns (the matrix is control first).
+Rscript --vanilla tests/compare_strict.R /tmp/previous_pairwise_strict.R \
+  results/pairwise/matrices/HEK_2025_TRIM28_KO_vs_WT.tsv /path/to/annotation.gtf 3
+```
+
+This tests the complete output table and size factors with the same RNG seed;
+it does not run STAR or HTSeq. For comparisons with batch covariates, supply an
+additional comma-separated argument with batch labels in count matrix column
+order. The refactor changes the GTF mapping location, not the strict DESeq2
+fit. Numerical R/SLURM equivalence still needs testing in the lab environment.

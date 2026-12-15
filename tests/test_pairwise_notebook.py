@@ -1,5 +1,5 @@
 """Synthetic integration test for the new four-table schema and pair-local plots."""
-import json, tempfile, os, sys
+import json, tempfile, os, sys, subprocess
 from pathlib import Path
 from zipfile import ZipFile
 os.environ["MPLBACKEND"]="Agg"
@@ -9,6 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/"script")]
 from pairwise_design import read_design
 from pairwise_aggregate import aggregate
+subprocess.check_call([sys.executable, str(ROOT/"script/sync_notebook.py"), "--check"])
 nb=json.loads((ROOT/"notebooks/RNA_pairwise_GO_KEGG.ipynb").read_text())
 samples,pairs,collections=read_design(ROOT/"samples.pairwise.example.tsv")
 ns={}
@@ -45,9 +46,10 @@ with tempfile.TemporaryDirectory() as td:
         if cell["cell_type"]!="code": continue
         src="".join(cell["source"]).replace("ROOT = Path('/content')",f"ROOT = Path({str(td)!r})")
         exec(compile(src,f"cell{i}","exec"),ns)
-        if i==3:
+        if "CACHE.mkdir(" in src:
             for name in ns["LIBRARIES"].values():
                 (ns["CACHE"]/f"{name}.gmt").write_text("UP\tna\t"+"\t".join(genes[:15])+"\nDOWN\tna\t"+"\t".join(genes[15:30])+"\nOTHER\tna\t"+"\t".join(genes[30:])+"\n")
+    assert list(ns["DESIGN"]["Caki"]) == [key for key, pair in pairs.items() if pair["cohort"] == "Caki"]
     assert len(ns["summary"])==19
     assert len(ns["enrichment_summary"])==152
     assert sum(ns["summary"].Up)==15

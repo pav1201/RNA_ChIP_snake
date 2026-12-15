@@ -52,8 +52,28 @@ with tempfile.TemporaryDirectory() as tmp:
     try: read_design(bad)
     except ValueError: pass
     else: raise AssertionError("Bad replicate accepted")
+    old_wide = (tmp/"wide.csv").read_bytes()
+    # A legacy display column is ignored, even when it contains repeated labels.
+    with (ROOT/"samples.pairwise.example.tsv").open() as f:
+        manifest = list(csv.DictReader(f, delimiter="\t"))
+    with (tmp/"legacy.tsv").open("w", newline="") as f:
+        writer=csv.DictWriter(f, fieldnames=list(manifest[0])+["display"], delimiter="\t")
+        writer.writeheader()
+        writer.writerows([{**row, "display": "same"} for row in manifest])
+    assert list(read_design(tmp/"legacy.tsv")[1]) == list(pairs)
+
     (tmp/"p2.csv").write_text((tmp/"p2.csv").read_text().replace("g2,e2,S2","g3,e3,S3"))
     try: aggregate([tmp/"p1.csv",tmp/"p2.csv"],["p1","p2"],tmp/"bad.csv")
     except ValueError: pass
     else: raise AssertionError("Mismatched genes accepted")
+    assert not (tmp/"bad.csv").exists()
+    try: aggregate([tmp/"p1.csv",tmp/"p2.csv"],["p1","p2"],tmp/"wide.csv")
+    except ValueError: pass
+    else: raise AssertionError("Mismatched genes accepted")
+    assert (tmp/"wide.csv").read_bytes() == old_wide
+    (tmp/"p2.csv").write_text("GeneID,ENSEMBL,SYMBOL,filter_pass,padj,status,norm_a\ng1,e1,S1,TRUE,0.001,Up,20,extra\n")
+    try: aggregate([tmp/"p1.csv",tmp/"p2.csv"],["p1","p2"],tmp/"bad.csv")
+    except ValueError as e: assert "row 2" in str(e) and "p2.csv" in str(e)
+    else: raise AssertionError("Malformed CSV row accepted")
+    assert not (tmp/"bad.csv").exists()
 print("PASS: 34 samples, 19 independent pairs, years, exclusions, count reuse, pair-qualified aggregation and Excel")

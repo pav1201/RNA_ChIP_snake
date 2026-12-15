@@ -22,9 +22,10 @@ def combine(paths, samples, output):
     if len(paths) != len(samples) or not paths:
         raise ValueError("Mismatch between count inputs and sample labels")
     tables = [read_counts(path) for path in paths]
-    genes = sorted(tables[0])
+    gene_set = set(tables[0])
+    genes = sorted(gene_set)
     for path, table in zip(paths, tables):
-        if set(table) != set(genes):
+        if set(table) != gene_set:
             raise ValueError(f"Different gene ID sets: {path}. Recount with the same GTF.")
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     with open(output, "w", newline="") as f:
