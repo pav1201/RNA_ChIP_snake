@@ -1,4 +1,3 @@
-import re
 from itertools import combinations
 from pathlib import Path
 from snakemake.exceptions import WorkflowError
@@ -30,7 +29,6 @@ df = pd.read_csv(SHEET, sep="\t", dtype=str).fillna("")
 df["reads"] = df["fastq"].str.split(";").apply(lambda xs: [x.strip() for x in xs])
 
 SAMPLES = df.set_index("sample")[["reads"]].to_dict("index")
-FIRST_SAMPLE = df["sample"].iloc[0]
 
 
 GROUPS = {
@@ -45,20 +43,24 @@ GROUP_IDS = {
 }
 
 COMPARISONS = {}
+
 for (cohort, cell), conds in GROUPS.items():
-  ordered = sorted(
-    conds,
-    key=lambda c: (c != "WT", c)
-    )
-  for ctrl, trt in combinations(ordered, 2):
-    COMPARISONS[f"{cohort}_{cell}_{trt}_vs_{ctrl}"] = {
-        "control": conds[ctrl],
-        "treatment": conds[trt],
-        "control_name": ctrl,
-        "treatment_name": trt,
-        "cohort": cohort,
-        "cell_line": cell
-    }
+    ordered = sorted(conds, key=lambda c: (c != "WT", c))
+
+    for ctrl, trt in combinations(ordered, 2):
+        comp = f"{cohort}_{cell}_{trt}_vs_{ctrl}"
+
+        if comp in COMPARISONS:
+            raise WorkflowError(f"Duplicate comparison: {comp}")
+
+        COMPARISONS[comp] = {
+            "control": conds[ctrl],
+            "treatment": conds[trt],
+            "control_name": ctrl,
+            "treatment_name": trt,
+            "cohort": cohort,
+            "cell_line": cell
+        }
 
 COMPS_BY_GROUP = {}
 for comp, info in COMPARISONS.items():
@@ -70,14 +72,6 @@ COMP_IDS = list(COMPARISONS)
 
 def expand_path(path):
     return f"{OUT}/{path}"
-
-def compare(wc, key):
-    return COMPARISONS[wc.comparison][key]
-
-STRICT = ["DESeq2_strict_results.csv", "DESeq2_strict_shrunk.csv", "normalized_counts.csv",
-          "pca_plot.pdf", "volcano_plot.pdf", "processed.done"]
-STRICT_GO = ["GO_enrichment_up_strict.csv", "GO_enrichment_down_strict.csv",
-             "GO_dotplot_up_strict.pdf", "GO_dotplot_down_strict.pdf"]
 
 rule all:
     input:
@@ -198,28 +192,3 @@ rule merge_deseq_by_cohort:
         },
     conda: "rna"
     script: "script/merge_by_cohort.py"
-
-
-# Optional tracks, generated from this workflow's BAMs, not external hardcoded BAMs.
-
-rule index_bam:
-    input: expand_path("bams/{sample}Aligned.sortedByCoord.out.bam")
-    output: expand_path("bams/{sample}Aligned.sortedByCoord.out.bam.bai")
-    conda: "biotools"
-    shell: "samtools index {input}"
-
-rule generate_wig:
-    input:
-        bam=expand_path("bams/{sample}Aligned.sortedByCoord.out.bam"),
-        bai=expand_path("bams/{sample}Aligned.sortedByCoord.out.bam.bai")
-    output: wig=expand_path("wigs/samples/{sample}.CPM.bw")
-    threads: 8
-    conda: "chip-seq"
-    shell: "bamCoverage -b {input.bam} -o {output.wig} --normalizeUsing CPM -p {threads}"
-
-rule average_wigs:
-    input: lambda wc: expand(expand_path("wigs/samples/{sample}.CPM.bw"), sample=GROUP_IDS[wc.group])
-    output: expand_path("wigs/groups/{group}.CPM.bw")
-    threads: 4
-    conda: "chip-seq"
-    shell: "bigwigAverage -b {input:q} -o {output:q} -p {threads}"

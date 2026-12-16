@@ -39,12 +39,16 @@ message(sprintf("Genes after filtering: %d (from %d)", sum(keep), nrow(dds)))
 
 dds_filtered <- DESeq(dds_filtered)
 
+alpha <- snakemake@params[["padj"]]
+lfc <- snakemake@params[["log2fc"]]
 
-res_strict <- results(dds_filtered,
-                      lfcThreshold = 1,
-                      altHypothesis = "greaterAbs",
-                      filterFun = ihw,
-                      alpha = 0.01)
+res_strict <- results(
+    dds_filtered,
+    lfcThreshold = lfc,
+    altHypothesis = "greaterAbs",
+    filterFun = ihw,
+    alpha = alpha
+)
 
 message(sprintf("Significant genes (strict, IHW): %d",
                 sum(res_strict$padj < 0.01, na.rm = TRUE)))
