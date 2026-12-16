@@ -6,7 +6,7 @@ star_threads: 16
 star_mem_mb: 40000
 strandedness: "no"
 
-pairwise_samples: samples.pairwise.tsv
+samples: samples.pairwise.example.tsv
 bulk_reads_dir: data/bulk
 reuse_pairwise_counts: false # turn on only after verifying matching raw counts
 pairwise_excel: true # false for CSV-only cluster runs

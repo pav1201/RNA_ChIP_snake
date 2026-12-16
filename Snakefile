@@ -190,5 +190,4 @@ rule merge_deseq_by_cohort:
                 ("cohort", "cell_line", "control_name", "treatment_name")}
             for c in COMPS_BY_GROUP[wc.group]
         },
-    conda: "rna"
     script: "script/merge_by_cohort.py"
