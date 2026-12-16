@@ -46,7 +46,10 @@ GROUP_IDS = {
 
 COMPARISONS = {}
 for (cohort, cell), conds in GROUPS.items():
-  ordered = sorted(conds, key=lambda c: c != "WT")
+  ordered = sorted(
+    conds,
+    key=lambda c: (c != "WT", c)
+    )
   for ctrl, trt in combinations(ordered, 2):
     COMPARISONS[f"{cohort}_{cell}_{trt}_vs_{ctrl}"] = {
         "control": conds[ctrl],
@@ -142,64 +145,23 @@ rule star_align:
 rule htseq_count:
     input:
         bam=expand_path("bams/{sample}Aligned.sortedByCoord.out.bam"), gtf=GTF
-    output: "results/counts/{sample}.counts"
+    output: expand_path("counts/{sample}.counts")
     params: stranded=STRANDED
-    conda: "rna"
-    shell: "htseq-count -f bam -r pos -s {params.stranded} {input.bam} {input.gtf} > {output}"
+    conda: "envs/htseq.yaml"
+    shell: " htseq-count -f bam -r pos -s {params.stranded} {input.bam} {input.gtf} > {output} "
 
-rule init_gene_column:
+rule merge_counts:
     input:
-        f"results/counts/{FIRST_SAMPLE}.counts"
+        expand(
+            expand_path("counts/{sample}.counts"),
+            sample=SAMPLE_IDS
+        )
     output:
-        temp("results/counts/final_counts_genes.txt")
-    shell:
-        """
-        mkdir -p $(dirname {output})
-        awk -F'\t' -v OFS='\t' '
-            BEGIN {{ print "GeneID" }}
-            $1 !~ /^__/ {{ print $1 }}
-        ' {input} > {output}
-        """
-
-rule add_all_counts:
-    input:
-        genes="results/counts/final_counts_genes.txt",
-        counts=expand("results/counts/{sample}.counts", sample=SAMPLES)
-    output:
-        "results/counts/final_counts.tsv"
+        expand_path("counts/final_counts.tsv")
     params:
-        samples=" ".join(SAMPLES)
-    shell:
-        r"""
-        awk -F'\t' -v OFS='\t' -v sample_str="{params.samples}" '
-            BEGIN {{
-                n = split(sample_str, s, " ")
-            }}
-            NR == FNR {{
-                if (FNR == 1) {{
-                    hdr = $1
-                    for (i = 1; i <= n; i++) hdr = hdr OFS s[i]
-                    print hdr
-                    next
-                }}
-                genes[++g_total] = $1
-                next
-            }}
-            $1 !~ /^__/ {{
-                val[$1, ARGIND - 1] = $2
-            }}
-            END {{
-                for (g = 1; g <= g_total; g++) {{
-                    id = genes[g]
-                    row = id
-                    for (f = 1; f <= n; f++) {{
-                        row = row OFS (((id, f) in val) ? val[id, f] : 0)
-                    }}
-                    print row
-                }}
-            }}
-        ' {input.genes} {input.counts} > {output}
-        """
+        samples=SAMPLE_IDS
+    script:
+        "script/merge_counts.py"
 
 rule run_deseq:
     input:
@@ -216,7 +178,7 @@ rule run_deseq:
         treatment_name=lambda wc: COMPARISONS[wc.comparison]["treatment_name"],
         padj=PADJ,
         log2fc=LFC
-    conda: "rna"
+    conda: "envs/pairwise_strict.yaml"
     script: "script/deseq_strict.R"
 
 rule merge_deseq_by_cohort:
